@@ -10,13 +10,24 @@ const express = require('express');
 const path = require('path');
 const crypto = require('crypto');
 const { initDb, all, get, run } = require('./lib/db');
-
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.urlencoded({ extended: false }));
 app.use(express.static(path.join(__dirname, 'public')));
-
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+  next();
+});  
 // ---------------------------------------------------------------------------
 // Tiny in-memory session store:  token -> username
 // ---------------------------------------------------------------------------
@@ -102,15 +113,15 @@ app.get('/search', (req, res) => {
   // Fix idea: bind the search value with a "?" placeholder, and choose the
   //   ORDER BY expression from a fixed allow-list (you cannot bind an
   //   identifier the way you bind a value).
-  const sql =
-    `SELECT id, title, species, location FROM listings ` +
-    `WHERE title LIKE '%${q}%' OR species LIKE '%${q}%' ` +
-    `ORDER BY ${sort}`;
+  const SORT_ALLOW = { 'title': 'title ASC', 'title DESC': 'title DESC', 'species': 'species ASC', 'species DESC': 'species DESC', 'created_at DESC': 'created_at DESC', 'created_at ASC': 'created_at ASC' };
+  const safeSort = SORT_ALLOW[sort] || 'created_at DESC';
+  const likeVal = `%${q}%`;
+  const sql = `SELECT id, title, species, location FROM listings WHERE title LIKE ? OR species LIKE ? ORDER BY ${safeSort}`;
 
   let rows = [];
   let error = null;
   try {
-    rows = all(sql);
+    rows = all(sql, [likeVal, likeVal])
   } catch (e) {
     error = e.message;
   }
@@ -129,7 +140,7 @@ app.get('/search', (req, res) => {
   // The raw search term is echoed back into the HTML response, so whatever
   // the visitor typed is parsed by the browser as markup.
   // Fix idea: HTML-encode any untrusted value before it lands in the page.
-  const heading = `<h1>Search</h1><p class="note">Showing results for “${q}”</p>`;
+  const heading = `<h1>Search</h1><p class="note">Showing results for "${escapeHtml(q)}"</p>`;
 
   const bodyErr = error ? `<p class="error">Query error: ${error}</p>` : '';
   const list = rows.length ? `<div class="grid">${results}</div>` : '<p>No matches.</p>';
@@ -163,13 +174,11 @@ app.post('/login', (req, res) => {
   // SQL can make the WHERE clause true without knowing any password
   // (e.g. a username of  curator' --  comments the password check away).
   // Fix idea: use a parameterized query so inputs are treated as pure data.
-  const sql =
-    `SELECT id, username FROM users ` +
-    `WHERE username = '${username}' AND password = '${password}'`;
+  const sql = `SELECT id, username FROM users WHERE username = ? AND password = ?`;
 
   let user = null;
   try {
-    user = get(sql);
+    user = get(sql, [username, password]);
   } catch (e) {
     // fall through to failure
   }
@@ -184,7 +193,7 @@ app.post('/login', (req, res) => {
   // on the page can read it via document.cookie and the browser attaches it
   // to cross-site requests.
   // Fix idea: add HttpOnly and SameSite (and Secure when served over HTTPS).
-  res.setHeader('Set-Cookie', `sid=${token}; Path=/`);
+  res.setHeader('Set-Cookie', `sid=${token}; Path=/; HttpOnly; SameSite=Strict`);
   res.redirect('/me');
 });
 
@@ -235,8 +244,8 @@ app.get('/listing/:id', (req, res) => {
     ? comments
         .map(
           (c) => `<div class="comment">
-             <p class="comment-body">${c.body}</p>
-             <p class="comment-meta">— ${c.author}, ${c.created_at}</p>
+             <p class="comment-body">${escapeHtml(c.body)}</p>
+             <p class="comment-meta">— — ${escapeHtml(c.author)}, ${c.created_at}</p>
            </div>`
         )
         .join('')

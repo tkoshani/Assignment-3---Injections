@@ -19,6 +19,10 @@
     const note = decodeURIComponent(location.hash.replace(/^#note=/, ''));
 
     // ---- FIX 4 (client, DOM-based XSS) ----------------------------------
-    bannerEl.innerHTML = `<div class="banner">📎 Shared note: ${note}</div>`;
+    bannerEl.textContent = '';
+    const div = document.createElement('div');
+    div.className = 'banner';
+    div.textContent = '📝 Shared note: ' + note;
+    bannerEl.appendChild(div);
   }
 })();
